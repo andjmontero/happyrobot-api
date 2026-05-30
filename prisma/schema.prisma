@@ -1,0 +1,46 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model loads {
+  id                Int       @id @default(autoincrement())
+  load_id           String    @unique
+  origin            String?
+  destination       String?
+  pickup_datetime   DateTime?
+  delivery_datetime DateTime?
+  equipment_type    String?
+  loadboard_rate    Decimal?  @db.Decimal(10, 2)
+  notes             String?
+  weight            Decimal?  @db.Decimal(10, 2)
+  commodity_type    String?
+  num_of_pieces     Int?
+  miles             Decimal?  @db.Decimal(10, 2)
+  dimensions        String?
+  status            String?   @default("available")
+}
+
+model calls {
+  id                    Int      @id @default(autoincrement())
+  call_id               String
+  mc_number             String?
+  carrier_name          String?
+  load_id               String
+
+  loadboard_rate        Float?
+  final_agreed_rate     Float?
+  num_negotiations      Int      @default(0)
+
+  outcome               String
+  sentiment             String
+
+  call_duration_seconds Int      @default(0)
+
+  notes                 String?
+
+  created_at            DateTime @default(now())
+}
