@@ -7,19 +7,17 @@ const router = Router();
 // ─────────────────────────────────────────────
 // POST /evaluate-offer
 router.post("/evaluate-offer", apiKeyAuth, async (req: Request, res: Response) => {
-  const { load_id, offered_rate, negotiation_round } = req.body;
+  const { load_id, offered_rate, history } = req.body;
 
-  if (!load_id || offered_rate === undefined || negotiation_round === undefined) {
+  if (!load_id || offered_rate === undefined) {
     res.status(400).json({
-      error: "load_id, offered_rate and negotiation_round are required",
+      error: "load_id and offered_rate are required",
     });
     return;
   }
 
   try {
-    const load = await prisma.loads.findUnique({
-      where: { load_id },
-    });
+    const load = await prisma.loads.findUnique({ where: { load_id } });
 
     if (!load) {
       res.status(404).json({ error: "Load not found" });
@@ -27,45 +25,36 @@ router.post("/evaluate-offer", apiKeyAuth, async (req: Request, res: Response) =
     }
 
     const listRate = Number(load.loadboard_rate);
-    const ceilingRate = listRate * 1.15; // Never pay more than 15% above list
-    const offeredRate = Number(offered_rate); // What the carrier is ASKING to be paid
+    const ceilingRate = Math.round(listRate * 1.15);
+    const offeredRate = Number(offered_rate);
+    const hist = typeof history === "string" ? JSON.parse(history) : Array.isArray(history) ? history : [];
+    const round = hist.length + 1;
 
-    // ── Carrier is asking AT or BELOW list rate → instant accept ──
-    if (offeredRate <= listRate) {
-      res.json({
-        decision: "accept",
-        message: `Works for me — you're booked at $${offeredRate}!`,
-      });
-      return;
-    }
+    // Never go below our last counter, never below list
+    const lastCounter = hist.length > 0 ? Number(hist[hist.length - 1].our_counter) : listRate;
 
-    // ── Carrier is asking way above our ceiling → hard reject ──
-    if (offeredRate > ceilingRate) {
-      res.json({
-        decision: "reject",
-        counter_offer: Math.round(ceilingRate),
-        message: `Can't go that high on this load. Best I can offer you is $${Math.round(ceilingRate)}.`,
-      });
-      return;
-    }
+    // Target: current carrier offer capped at ceiling
+    const target = Math.min(offeredRate, ceilingRate);
 
-    // ── Max negotiation rounds reached → final split, take it or leave it ──
-    if (negotiation_round >= 3) {
-      const finalOffer = Math.round((offeredRate + listRate) / 2);
-      res.json({
-        decision: "counter",
-        counter_offer: finalOffer,
-        message: `I've gone back and forth enough on this one. Final offer: $${finalOffer}. That's the best I can do.`,
-      });
-      return;
-    }
+    // Each round moves 30% of the remaining gap from our last counter toward target
+    const base = lastCounter;
+    const gap = target - base;
+    const raw = Math.round(base + gap * 0.3);
 
-    // ── Normal counter → split the difference, pulling carrier down toward list rate ──
-    const counter = Math.round((offeredRate + listRate) / 2);
+    // Hard rules: never below lastCounter, never below list, never above ceiling
+    const counter = Math.min(Math.max(raw, lastCounter, listRate), ceilingRate);
+
+    // Append this round to history
+    hist.push({ carrier_offer: offeredRate, our_counter: counter });
+
+    const isFinal = round >= 3;
+
     res.json({
       decision: "counter",
       counter_offer: counter,
-      message: `Best I can do right now is $${counter}. What do you say?`,
+      negotiation_round: round,
+      is_final: isFinal,
+      history: hist,
     });
   } catch (error) {
     console.error("evaluate-offer error:", error);
@@ -75,9 +64,6 @@ router.post("/evaluate-offer", apiKeyAuth, async (req: Request, res: Response) =
 
 // ─────────────────────────────────────────────
 // POST /log-call
-// Called by HappyRobot at the END of every call.
-// Persists full call metadata + negotiation outcome to DB.
-// ─────────────────────────────────────────────
 router.post("/log-call", apiKeyAuth, async (req: Request, res: Response) => {
   const {
     call_id,
@@ -107,16 +93,12 @@ router.post("/log-call", apiKeyAuth, async (req: Request, res: Response) => {
         mc_number: mc_number || null,
         carrier_name: carrier_name || null,
         load_id,
-
         loadboard_rate: loadboard_rate !== undefined ? Number(loadboard_rate) : null,
         final_agreed_rate: final_agreed_rate !== undefined ? Number(final_agreed_rate) : null,
         num_negotiations: num_negotiations !== undefined ? Number(num_negotiations) : 0,
-
         outcome,
         sentiment,
-
         call_duration_seconds: call_duration_seconds !== undefined && call_duration_seconds !== "" ? Number(call_duration_seconds) : 0,
-
         notes: notes || null,
       },
     });
