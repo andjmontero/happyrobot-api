@@ -71,7 +71,7 @@ router.post("/book-load", apiKeyAuth, async (req: Request, res: Response) => {
     res.json({
       success: true,
       message: "Transfer was successful and now you can wrap up the conversation",
-      confirmation_number: `CONF-${Date.now()}`,
+      confirmation_number: `CONF-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
     });
   } catch (error) {
     console.error("book-load error:", error);
